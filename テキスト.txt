@@ -1,0 +1,1516 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>閉めるボタンを押す男</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Three.js r160 -->
+  <script src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700;900&display=swap" rel="stylesheet" />
+  <style>
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #16181a;
+      font-family: 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      /* Uncanny low-saturation Japanese office fluorescent grade */
+      filter: saturate(0.74) contrast(1.09) brightness(0.96);
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+    }
+
+    /* Film grain + vignette + status overlays */
+    .grain-overlay {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 5;
+      opacity: 0.09;
+      background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.88' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+      background-size: 160px 160px;
+    }
+
+    .vignette-overlay {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 6;
+      background: radial-gradient(circle at 50% 45%, rgba(0, 0, 0, 0) 44%, rgba(6, 10, 12, 0.66) 100%);
+    }
+
+    #smog-vignette {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 7;
+      opacity: 0;
+      transition: opacity 0.2s ease;
+      background: radial-gradient(circle at 50% 50%, rgba(132, 185, 65, 0.16) 0%, rgba(42, 66, 20, 0.62) 100%);
+    }
+
+    #haze-vignette {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 7;
+      opacity: 0;
+      transition: opacity 0.2s ease;
+      background: radial-gradient(circle at 50% 50%, rgba(196, 120, 232, 0.22) 0%, rgba(72, 24, 96, 0.56) 100%);
+      backdrop-filter: blur(3px);
+    }
+
+    #impatience-vignette {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 8;
+      opacity: 0;
+      transition: opacity 0.18s ease;
+      background: radial-gradient(circle at 50% 50%, rgba(0, 0, 0, 0) 46%, rgba(190, 28, 38, 0.58) 100%);
+    }
+
+    /* Guaranteed clickable overlays and buttons */
+    .overlay-screen {
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      pointer-events: auto;
+    }
+
+    .interactive-btn {
+      position: relative;
+      z-index: 101;
+      pointer-events: auto !important;
+      cursor: pointer;
+    }
+
+    .game-btn {
+      transition: transform 0.08s ease, background-color 0.12s ease, opacity 0.12s ease, box-shadow 0.12s ease;
+    }
+    .game-btn:active {
+      transform: scale(0.95);
+    }
+
+    @keyframes lockedFlash {
+      0% { filter: grayscale(1) brightness(0.6); transform: translateX(-2px); }
+      50% { filter: grayscale(1) brightness(0.75); transform: translateX(2px); }
+      100% { filter: none; transform: translateX(0); }
+    }
+    .locked-flash {
+      animation: lockedFlash 0.16s ease-out;
+    }
+
+    @keyframes bossPulse {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(244, 63, 94, 0.5); border-color: rgba(251, 113, 133, 0.85); }
+      50% { box-shadow: 0 0 24px 5px rgba(244, 63, 94, 0.72); border-color: rgba(254, 205, 211, 1); }
+    }
+    .boss-pulse {
+      animation: bossPulse 0.6s ease-in-out infinite;
+    }
+
+    /* Crisp 0.65s toast animation */
+    @keyframes toastPop {
+      0% { opacity: 0; transform: translate(-50%, 8px) scale(0.92); }
+      15% { opacity: 1; transform: translate(-50%, 0) scale(1); }
+      80% { opacity: 1; transform: translate(-50%, -3px) scale(1); }
+      100% { opacity: 0; transform: translate(-50%, -14px) scale(0.96); }
+    }
+    .toast-anim {
+      animation: toastPop 0.65s ease-out forwards;
+    }
+  </style>
+</head>
+<body>
+  <!-- 3D Viewport -->
+  <div id="canvas-container"></div>
+  <div class="grain-overlay"></div>
+  <div class="vignette-overlay"></div>
+  <div id="smog-vignette"></div>
+  <div id="haze-vignette"></div>
+  <div id="impatience-vignette"></div>
+
+  <!-- In-Game HUD -->
+  <div id="hud" class="fixed inset-0 z-20 pointer-events-none hidden">
+    <!-- Top Bar -->
+    <div class="absolute top-3 left-3 right-3 sm:top-5 sm:left-5 sm:right-5 flex items-start justify-between gap-2">
+      <!-- Floor, Score, Occupancy -->
+      <div class="flex flex-col gap-1.5">
+        <div class="flex items-center gap-2 bg-neutral-950/70 backdrop-blur-md border border-white/15 rounded-2xl px-3 py-1.5 text-white shadow-lg">
+          <div class="flex items-baseline gap-0.5 pr-2 border-r border-white/15">
+            <span id="floor-value" class="text-2xl sm:text-3xl font-black text-amber-300 tabular-nums leading-none">1</span>
+            <span class="text-xs font-bold text-amber-200/80">F</span>
+          </div>
+          <div class="flex flex-col leading-tight">
+            <span class="text-[9px] text-white/55 tracking-wider">累計スコア</span>
+            <span id="score-value" class="text-sm sm:text-base font-black tabular-nums">0</span>
+          </div>
+          <div class="flex flex-col leading-tight pl-2 border-l border-white/15">
+            <span class="text-[9px] text-white/55 tracking-wider">乗車</span>
+            <span id="occupancy-value" class="text-sm sm:text-base font-black tabular-nums text-emerald-300">0 / 5</span>
+          </div>
+        </div>
+
+        <!-- Air / Patience Gauge -->
+        <div class="bg-neutral-950/65 backdrop-blur-md border border-white/15 rounded-xl px-2.5 py-1.5 w-44 sm:w-52">
+          <div class="flex justify-between text-[10px] text-white/80 mb-1">
+            <span>社内の空気</span>
+            <span id="air-label" class="font-bold text-emerald-300">100%</span>
+          </div>
+          <div class="w-full h-1.5 rounded-full bg-black/50 overflow-hidden border border-white/10">
+            <div id="air-bar" class="h-full w-full bg-emerald-400 transition-all duration-100"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right Controls: Mute -->
+      <div class="flex items-center gap-2 pointer-events-auto">
+        <button id="mute-btn" type="button" class="game-btn interactive-btn px-3 py-1.5 rounded-full bg-neutral-950/70 hover:bg-neutral-800/85 backdrop-blur-md border border-white/20 text-white/95 text-xs font-bold shadow-lg">
+          音: ON
+        </button>
+      </div>
+    </div>
+
+    <!-- 10-Streak Progress Card (Desktop / Tablet) -->
+    <div id="streak-card" class="fixed top-3 left-1/2 -translate-x-1/2 hidden sm:flex flex-col items-center bg-neutral-950/75 backdrop-blur-md border border-white/15 rounded-2xl px-3.5 py-1.5 text-white shadow-lg min-w-[208px]">
+      <div class="flex items-center justify-between w-full text-[10px] font-bold mb-1">
+        <span class="text-white/75">連続正解（昇格まで）</span>
+        <span id="streak-value" class="text-amber-300 tabular-nums">0 / 10</span>
+      </div>
+      <div id="streak-segments" class="grid grid-cols-10 gap-1 w-full">
+        <div class="h-2 rounded-sm bg-white/15"></div>
+        <div class="h-2 rounded-sm bg-white/15"></div>
+        <div class="h-2 rounded-sm bg-white/15"></div>
+        <div class="h-2 rounded-sm bg-white/15"></div>
+        <div class="h-2 rounded-sm bg-white/15"></div>
+        <div class="h-2 rounded-sm bg-white/15"></div>
+        <div class="h-2 rounded-sm bg-white/15"></div>
+        <div class="h-2 rounded-sm bg-white/15"></div>
+        <div class="h-2 rounded-sm bg-white/15"></div>
+        <div class="h-2 rounded-sm bg-white/15"></div>
+      </div>
+    </div>
+
+    <!-- Mobile Streak Pill -->
+    <div id="streak-card-mobile" class="fixed top-[104px] right-3 sm:hidden bg-neutral-950/75 backdrop-blur-md border border-white/15 rounded-xl px-2.5 py-1 text-[11px] font-black text-amber-300 tabular-nums">
+      連続 <span id="streak-value-mobile">0</span>/10
+    </div>
+
+    <!-- Center Toast Notification -->
+    <div id="toast-container" class="fixed left-1/2 top-[30%] z-30 pointer-events-none"></div>
+
+    <!-- Tutorial Guided Banner (only in Tutorial Mode) -->
+    <div id="tutorial-banner" class="fixed bottom-32 sm:bottom-36 left-1/2 -translate-x-1/2 z-40 w-[92%] max-w-md hidden pointer-events-auto">
+      <div class="bg-neutral-950/90 backdrop-blur-xl border border-amber-400/50 rounded-2xl p-3.5 sm:p-4 shadow-2xl text-white">
+        <div class="flex items-center justify-between gap-2 mb-1.5">
+          <div class="flex items-center gap-2 min-w-0">
+            <span id="tut-step-badge" class="shrink-0 px-2 py-0.5 rounded-full bg-amber-400/20 border border-amber-400/40 text-amber-300 text-[10px] font-black">練習 1 / 6</span>
+            <span id="tut-char-name" class="text-sm font-black text-white truncate">一般社員（ファイル持ち）</span>
+          </div>
+          <button id="skip-tut-btn" type="button" class="game-btn interactive-btn shrink-0 px-2.5 py-1 rounded-full bg-white/10 hover:bg-white/20 border border-white/20 text-[10px] font-bold text-white/90 whitespace-nowrap">
+            スキップして本番へ
+          </button>
+        </div>
+        <div class="flex items-center gap-2.5">
+          <div id="tut-answer-pill" class="shrink-0 px-2.5 py-1 rounded-lg bg-amber-400 text-neutral-950 font-black text-xs">
+            正解: 開
+          </div>
+          <p id="tut-desc" class="text-xs text-white/85 leading-snug">
+            普通に乗る人です。【開】を押して乗せましょう。
+          </p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Decision Timer + Bottom Elevator Button Panel -->
+    <div class="fixed bottom-4 sm:bottom-6 left-1/2 -translate-x-1/2 w-[92%] max-w-sm flex flex-col items-center gap-2 pointer-events-auto z-40">
+      <div class="w-full bg-neutral-950/70 backdrop-blur-md border border-white/15 rounded-full px-3 py-1 flex items-center gap-2">
+        <span class="text-[10px] text-white/65 shrink-0">判断リミット</span>
+        <div class="flex-1 h-1.5 rounded-full bg-black/50 overflow-hidden">
+          <div id="patience-bar" class="h-full w-full bg-emerald-400 transition-all duration-75"></div>
+        </div>
+        <span id="patience-label" class="text-[10px] font-bold text-white/85 tabular-nums w-8 text-right">3.2s</span>
+      </div>
+
+      <div class="w-full flex items-center justify-center gap-4 bg-gradient-to-b from-neutral-300/20 to-neutral-900/65 backdrop-blur-xl border border-white/25 rounded-3xl p-2.5 shadow-2xl">
+        <button id="open-btn" type="button" class="game-btn interactive-btn flex-1 h-16 rounded-2xl bg-gradient-to-b from-amber-300 to-amber-500 text-neutral-950 font-black shadow-lg border-2 border-amber-200/80 flex flex-col items-center justify-center leading-none gap-0.5">
+          <span class="text-xl sm:text-2xl tracking-wider">◀開▶</span>
+          <span class="text-[10px] font-bold opacity-80">OPEN (← / A)</span>
+        </button>
+        <button id="close-btn" type="button" class="game-btn interactive-btn flex-1 h-16 rounded-2xl bg-gradient-to-b from-rose-400 to-rose-600 text-white font-black shadow-lg border-2 border-rose-300/80 flex flex-col items-center justify-center leading-none gap-0.5">
+          <span class="text-xl sm:text-2xl tracking-wider">▶閉◀</span>
+          <span id="close-btn-sub" class="text-[10px] font-bold opacity-90">CLOSE (→ / Space)</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Start Screen Overlay -->
+  <div id="start-screen" class="overlay-screen flex items-center justify-center bg-black/48 backdrop-blur-[3px] px-4 py-4 overflow-y-auto">
+    <div class="max-w-lg w-full bg-neutral-950/88 backdrop-blur-xl border border-white/15 rounded-3xl p-5 sm:p-6 shadow-2xl text-white text-center my-auto">
+      <div class="inline-block px-3 py-1 rounded-full bg-white/10 border border-white/15 text-[10px] sm:text-[11px] tracking-widest text-white/80 mb-2">
+        社内エレベーター判断シミュレーター
+      </div>
+      <h1 class="text-2xl sm:text-3xl font-black tracking-tight mb-2 drop-shadow">
+        閉めるボタンを押す男
+      </h1>
+      <p class="text-[11px] sm:text-xs text-white/75 leading-relaxed mb-3.5">
+        蛍光灯の廊下から来る人たちを見極め、<strong class="text-amber-300">「開」</strong>か<strong class="text-rose-300">「閉」</strong>を押し分けろ。<br />
+        <span class="text-[10px] text-white/60">※閉めても次の人が来ると扉は自動で開きます</span>
+      </p>
+
+      <!-- Color-Coded Rule Guide -->
+      <div class="space-y-2 text-left text-[11px] mb-4">
+        <div class="bg-amber-500/10 border border-amber-400/35 rounded-2xl p-2.5 sm:p-3">
+          <div class="font-black text-amber-300 mb-1 flex items-center gap-1.5">
+            <span class="px-1.5 py-0.5 rounded bg-amber-400 text-neutral-950 text-[10px]">開 OPEN</span>
+            <span>乗せる人（満員 5/5 未満）</span>
+          </div>
+          <p class="text-white/85 leading-relaxed pl-1">
+            ・一般社員（青いファイル持ち） ・急ぎの管理職（挙手ダッシュ）
+          </p>
+        </div>
+
+        <div class="bg-rose-500/10 border border-rose-400/35 rounded-2xl p-2.5 sm:p-3">
+          <div class="font-black text-rose-300 mb-1 flex items-center gap-1.5">
+            <span class="px-1.5 py-0.5 rounded bg-rose-400 text-neutral-950 text-[10px]">閉 CLOSE</span>
+            <span>非臭いの閉める対象</span>
+          </div>
+          <p class="text-white/85 leading-relaxed pl-1">
+            ・「お先にどうぞ」（電話＋手振り） ・特大荷物（台車付き段ボール） ・業務中スタッフ（黄色ベスト・壁際）
+          </p>
+        </div>
+
+        <div class="bg-lime-500/10 border border-lime-400/35 rounded-2xl p-2.5 sm:p-3">
+          <div class="font-black text-lime-300 mb-1 flex items-center gap-1.5">
+            <span class="px-1.5 py-0.5 rounded bg-lime-400 text-neutral-950 text-[10px]">閉 BLOCK</span>
+            <span>臭い7種（モヤ・煙・光が目印！）</span>
+          </div>
+          <p class="text-white/85 leading-relaxed pl-1">
+            ニンニク臭・汗だく・生ゴミ・香水キツすぎ・ヤニ臭・魚屋帰り・柔軟剤爆弾
+          </p>
+        </div>
+
+        <div class="bg-white/5 border border-white/15 rounded-xl px-3 py-2 text-[10px] sm:text-[11px] text-white/85 leading-relaxed">
+          <strong class="text-sky-300">【ルール】</strong>
+          <strong>10連続正解</strong>で昇格（チャイム＋乗車0/5リセット＋空気+25%）。<strong>定員5/5（満員）</strong>のときはブザー防止のため誰が来ても<strong class="text-rose-300">【閉】</strong>。
+        </div>
+      </div>
+
+      <div class="flex flex-col gap-2">
+        <button id="start-btn" type="button" class="game-btn interactive-btn w-full py-3.5 rounded-2xl bg-white hover:bg-neutral-100 text-neutral-950 font-black text-base shadow-xl">
+          すぐ本番を始める（1Fへ）
+        </button>
+        <button id="tutorial-btn" type="button" class="game-btn interactive-btn w-full py-2.5 rounded-2xl bg-amber-400/18 hover:bg-amber-400/30 border border-amber-300/45 text-amber-200 font-bold text-sm shadow-lg">
+          1人ずつ練習する（チュートリアル）
+        </button>
+      </div>
+      <div class="mt-2.5 text-[10px] text-white/55">
+        操作：← / A（開） ・ → / D / Space（閉） ・ 閉ボタン連打ロック 0.18s
+      </div>
+    </div>
+  </div>
+
+  <!-- Tutorial Complete Overlay -->
+  <div id="tutorial-complete-screen" class="overlay-screen hidden flex-col items-center justify-center bg-black/58 backdrop-blur-md px-5">
+    <div class="max-w-sm w-full bg-neutral-950/90 backdrop-blur-xl border border-emerald-400/40 rounded-3xl p-7 shadow-2xl text-white text-center">
+      <div class="inline-block px-3 py-1 rounded-full bg-emerald-400/20 border border-emerald-400/40 text-xs font-bold text-emerald-300 mb-2">
+        チュートリアル完了！
+      </div>
+      <h2 class="text-2xl font-black mb-2">準備バッチリ！</h2>
+      <p class="text-xs sm:text-sm text-white/80 leading-relaxed mb-6">
+        全パターンの見分け方をマスターしました。<br />
+        本番は<strong>判断リミット付き</strong>です！
+      </p>
+      <button id="tut-to-main-btn" type="button" class="game-btn interactive-btn w-full py-4 rounded-2xl bg-white hover:bg-neutral-100 text-neutral-950 font-black text-base shadow-xl">
+        すぐ本番を始める（1Fへ）
+      </button>
+    </div>
+  </div>
+
+  <!-- Game Over Overlay -->
+  <div id="gameover-screen" class="overlay-screen hidden flex-col items-center justify-center bg-black/62 backdrop-blur-md px-5">
+    <div class="max-w-sm w-full bg-neutral-950/90 backdrop-blur-xl border border-rose-400/35 rounded-3xl p-7 shadow-2xl text-white text-center">
+      <div class="text-xs font-bold tracking-widest text-rose-300 mb-1">あ、すみません…</div>
+      <h2 class="text-2xl font-black mb-4">社内の空気が限界に</h2>
+      <div class="bg-white/5 border border-white/10 rounded-2xl p-4 mb-5 space-y-2">
+        <div class="flex justify-between text-xs text-white/70">
+          <span>到達フロア</span>
+          <span id="final-floor" class="font-black text-amber-300 text-sm">1F</span>
+        </div>
+        <div class="flex justify-between text-xs text-white/70">
+          <span>累計スコア</span>
+          <span id="final-score" class="font-black text-white text-sm">0</span>
+        </div>
+        <div class="flex justify-between text-xs text-white/70">
+          <span>最大連続正解</span>
+          <span id="final-max-streak" class="font-black text-emerald-300 text-sm">0</span>
+        </div>
+        <div id="final-reason" class="pt-2 border-t border-white/10 text-xs text-rose-200/90">
+          気まずい判断ミスが重なりました。
+        </div>
+      </div>
+      <button id="retry-btn" type="button" class="game-btn interactive-btn w-full py-3.5 rounded-2xl bg-white hover:bg-neutral-100 text-neutral-950 font-black text-base shadow-xl mb-2">
+        もう一度 1F から挑む
+      </button>
+      <button id="back-title-btn" type="button" class="game-btn interactive-btn w-full py-2.5 rounded-2xl bg-white/10 hover:bg-white/20 border border-white/15 text-white/90 text-xs font-bold">
+        タイトル・ルールへ戻る
+      </button>
+    </div>
+  </div>
+
+  <script>
+    document.addEventListener('DOMContentLoaded', () => {
+      // =========================================================
+      // 1. WEB AUDIO API PROCEDURAL SOUND ENGINE
+      // =========================================================
+      const AudioEngine = (() => {
+        let ctx = null;
+        let muted = false;
+        let initialized = false;
+        let humOsc = null;
+        let humGain = null;
+
+        function init() {
+          if (initialized) return;
+          try {
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            if (!AudioCtx) return;
+            ctx = new AudioCtx();
+            humOsc = ctx.createOscillator();
+            humGain = ctx.createGain();
+            humOsc.type = 'sawtooth';
+            humOsc.frequency.value = 100;
+            const filter = ctx.createBiquadFilter();
+            filter.type = 'lowpass';
+            filter.frequency.value = 175;
+            humGain.gain.value = muted ? 0 : 0.008;
+            humOsc.connect(filter);
+            filter.connect(humGain);
+            humGain.connect(ctx.destination);
+            humOsc.start();
+            initialized = true;
+          } catch (e) {
+            console.warn('Web Audio skipped:', e);
+          }
+        }
+
+        function resume() {
+          if (ctx && ctx.state === 'suspended') ctx.resume().catch(() => {});
+        }
+
+        function setMuted(m) {
+          muted = m;
+          if (humGain && ctx) {
+            humGain.gain.setTargetAtTime(muted ? 0 : 0.008, ctx.currentTime, 0.05);
+          }
+        }
+
+        function tone(freq, endFreq, dur, type = 'sine', vol = 0.06, delay = 0) {
+          if (!ctx || muted || ctx.state !== 'running') return;
+          try {
+            const now = ctx.currentTime + delay;
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = type;
+            osc.frequency.setValueAtTime(freq, now);
+            if (endFreq !== null) osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), now + dur);
+            gain.gain.setValueAtTime(vol, now);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start(now);
+            osc.stop(now + dur + 0.02);
+          } catch (_) {}
+        }
+
+        return {
+          init,
+          resume,
+          setMuted,
+          isMuted: () => muted,
+          playButtonClick: () => tone(580, 420, 0.035, 'triangle', 0.05),
+          playFootstep: () => tone(92 + Math.random() * 18, 38, 0.055, 'triangle', 0.022),
+          playDoorSlide: (open) => tone(open ? 190 : 230, open ? 270 : 120, 0.12, 'sawtooth', 0.014),
+          playDing: () => {
+            tone(880, null, 0.14, 'sine', 0.055, 0);
+            tone(1174.66, null, 0.24, 'sine', 0.05, 0.08);
+          },
+          playNiceBlock: () => {
+            tone(523.25, null, 0.08, 'sine', 0.05, 0);
+            tone(659.25, null, 0.12, 'sine', 0.05, 0.05);
+          },
+          playChime: () => {
+            tone(587.33, null, 0.16, 'sine', 0.06, 0);
+            tone(880, null, 0.24, 'sine', 0.06, 0.09);
+            tone(1174.66, null, 0.34, 'sine', 0.055, 0.18);
+          },
+          playBuzzer: () => {
+            tone(152, 128, 0.22, 'sawtooth', 0.075, 0);
+            tone(142, 118, 0.22, 'square', 0.035, 0.02);
+          },
+          playCoughFrenzy: () => {
+            tone(195, 95, 0.09, 'sawtooth', 0.05, 0);
+            tone(175, 82, 0.1, 'sawtooth', 0.045, 0.14);
+            tone(155, 76, 0.12, 'sawtooth', 0.04, 0.28);
+          },
+        };
+      })();
+
+      // =========================================================
+      // 2. PROCEDURAL CANVAS TEXTURES
+      // =========================================================
+      function createStainlessTexture() {
+        const c = document.createElement('canvas');
+        c.width = 256; c.height = 512;
+        const ctx = c.getContext('2d');
+        const g = ctx.createLinearGradient(0, 0, 256, 0);
+        g.addColorStop(0, '#8d9395');
+        g.addColorStop(0.28, '#bcc2c4');
+        g.addColorStop(0.55, '#9ea5a8');
+        g.addColorStop(0.85, '#c4cacb');
+        g.addColorStop(1, '#7e8487');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, 256, 512);
+        for (let i = 0; i < 650; i++) {
+          ctx.fillStyle = Math.random() > 0.5 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.045)';
+          ctx.fillRect(Math.random() * 256, 0, 1, 512);
+        }
+        return new THREE.CanvasTexture(c);
+      }
+
+      function createFloorTexture() {
+        const c = document.createElement('canvas');
+        c.width = 512; c.height = 512;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#9aa2a3';
+        ctx.fillRect(0, 0, 512, 512);
+        const step = 128;
+        for (let y = 0; y < 512; y += step) {
+          for (let x = 0; x < 512; x += step) {
+            const s = ((x + y) / step) % 2 === 0 ? 156 : 147;
+            ctx.fillStyle = `rgb(${s},${s + 4},${s + 5})`;
+            ctx.fillRect(x + 1, y + 1, step - 2, step - 2);
+          }
+        }
+        for (let i = 0; i < 260; i++) {
+          ctx.fillStyle = Math.random() > 0.5 ? 'rgba(255,255,255,0.035)' : 'rgba(40,45,45,0.035)';
+          ctx.fillRect(Math.random() * 512, Math.random() * 512, 12 + Math.random() * 28, 2);
+        }
+        const tex = new THREE.CanvasTexture(c);
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        tex.repeat.set(2, 9);
+        return tex;
+      }
+
+      function createWallTexture() {
+        const c = document.createElement('canvas');
+        c.width = 512; c.height = 512;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#d3d8d7';
+        ctx.fillRect(0, 0, 512, 512);
+        const g = ctx.createLinearGradient(0, 0, 0, 512);
+        g.addColorStop(0, 'rgba(175,186,184,0.35)');
+        g.addColorStop(0.5, 'rgba(255,255,255,0.08)');
+        g.addColorStop(1, 'rgba(110,118,118,0.45)');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, 512, 512);
+        ctx.fillStyle = '#7c8282';
+        ctx.fillRect(0, 484, 512, 28);
+        return new THREE.CanvasTexture(c);
+      }
+
+      function createExitSignTexture() {
+        const c = document.createElement('canvas');
+        c.width = 256; c.height = 96;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#0c8a4b';
+        ctx.fillRect(0, 0, 256, 96);
+        ctx.strokeStyle = '#e8fff3';
+        ctx.lineWidth = 6;
+        ctx.strokeRect(4, 4, 248, 88);
+        ctx.fillStyle = '#e8fff3';
+        ctx.font = 'bold 42px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('非常口', 142, 50);
+        ctx.fillRect(24, 20, 46, 56);
+        ctx.fillStyle = '#0c8a4b';
+        ctx.beginPath();
+        ctx.arc(47, 34, 6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillRect(42, 42, 10, 18);
+        return new THREE.CanvasTexture(c);
+      }
+
+      function createPaintingTexture() {
+        const c = document.createElement('canvas');
+        c.width = 256; c.height = 384;
+        const ctx = c.getContext('2d');
+        const g = ctx.createLinearGradient(0, 0, 0, 384);
+        g.addColorStop(0, '#c8d2d3');
+        g.addColorStop(0.55, '#869799');
+        g.addColorStop(0.7, '#435254');
+        g.addColorStop(1, '#263031');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, 256, 384);
+        ctx.fillStyle = 'rgba(30,40,42,0.35)';
+        for (let i = 0; i < 16; i++) {
+          ctx.fillRect(i * 18 + Math.random() * 6, 175 + Math.random() * 45, 5 + Math.random() * 6, 190);
+        }
+        return new THREE.CanvasTexture(c);
+      }
+
+      function createFaceTexture(skin = '#ddc4ac') {
+        const c = document.createElement('canvas');
+        c.width = 256; c.height = 256;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = skin;
+        ctx.fillRect(0, 0, 256, 256);
+        ctx.fillStyle = '#241f1d';
+        ctx.beginPath();
+        ctx.ellipse(92, 102, 22, 5, -0.05, 0, Math.PI * 2);
+        ctx.ellipse(164, 102, 22, 5, 0.05, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#ece9e4';
+        ctx.beginPath();
+        ctx.ellipse(92, 122, 14, 7.5, 0, 0, Math.PI * 2);
+        ctx.ellipse(164, 122, 14, 7.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#181716';
+        ctx.beginPath();
+        ctx.arc(92, 122, 6, 0, Math.PI * 2);
+        ctx.arc(164, 122, 6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(95,70,56,0.28)';
+        ctx.fillRect(123, 120, 10, 38);
+        ctx.strokeStyle = 'rgba(92,58,52,0.72)';
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.moveTo(106, 186);
+        ctx.quadraticCurveTo(128, 188, 150, 186);
+        ctx.stroke();
+        return new THREE.CanvasTexture(c);
+      }
+
+      // =========================================================
+      // 3. THREE.JS SCENE SETUP (Elevator Interior + Corridor)
+      // =========================================================
+      const container = document.getElementById('canvas-container');
+      let webglReady = false;
+      let scene = null;
+      let camera = null;
+      let renderer = null;
+      let leftDoor = null;
+      let rightDoor = null;
+      let ambientLight = null;
+      let hallLight = null;
+      let tubeMat = null;
+      let idleNpc = null;
+      const bgRunners = [];
+
+      try {
+        scene = new THREE.Scene();
+        scene.background = new THREE.Color('#bcc4c3');
+        scene.fog = new THREE.FogExp2('#b9c2c1', 0.056);
+
+        camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.1, 60);
+        camera.position.set(0, 1.54, 1.35);
+
+        renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        container.appendChild(renderer.domElement);
+
+        ambientLight = new THREE.AmbientLight('#f0f7f6', 0.85);
+        scene.add(ambientLight);
+
+        hallLight = new THREE.PointLight('#f4fffd', 1.45, 24);
+        hallLight.position.set(0, 2.75, -5.5);
+        scene.add(hallLight);
+
+        // Vending machine cyan glow on the far left
+        const vendGlow = new THREE.PointLight('#52d9ef', 1.25, 10);
+        vendGlow.position.set(-1.35, 1.45, -8.2);
+        scene.add(vendGlow);
+
+        const stainlessTex = createStainlessTexture();
+        const floorTex = createFloorTexture();
+        const wallTex = createWallTexture();
+        const exitTex = createExitSignTexture();
+        const paintingTex = createPaintingTexture();
+
+        const stainlessMat = new THREE.MeshStandardMaterial({ map: stainlessTex, metalness: 0.56, roughness: 0.34 });
+        const frameMat = new THREE.MeshStandardMaterial({ color: '#586063', metalness: 0.5, roughness: 0.4 });
+        const floorMat = new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.36, metalness: 0.14 });
+        const wallMat = new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.9 });
+        const ceilMat = new THREE.MeshStandardMaterial({ color: '#cfd6d5', roughness: 0.95 });
+        tubeMat = new THREE.MeshBasicMaterial({ color: '#f4fffd' });
+
+        // Elevator cabin shell
+        const cabFloor = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 3.0), floorMat);
+        cabFloor.rotation.x = -Math.PI / 2;
+        cabFloor.position.set(0, 0, 0.8);
+        scene.add(cabFloor);
+
+        const cabWallL = new THREE.Mesh(new THREE.BoxGeometry(0.18, 3.0, 2.8), stainlessMat);
+        cabWallL.position.set(-1.35, 1.5, 0.7);
+        scene.add(cabWallL);
+
+        const cabWallR = new THREE.Mesh(new THREE.BoxGeometry(0.18, 3.0, 2.8), stainlessMat);
+        cabWallR.position.set(1.35, 1.5, 0.7);
+        scene.add(cabWallR);
+
+        // Door frame
+        const topHeader = new THREE.Mesh(new THREE.BoxGeometry(2.9, 0.72, 0.24), frameMat);
+        topHeader.position.set(0, 2.58, -0.58);
+        scene.add(topHeader);
+        const jambL = new THREE.Mesh(new THREE.BoxGeometry(0.42, 2.3, 0.24), frameMat);
+        jambL.position.set(-1.18, 1.15, -0.58);
+        scene.add(jambL);
+        const jambR = new THREE.Mesh(new THREE.BoxGeometry(0.42, 2.3, 0.24), frameMat);
+        jambR.position.set(1.18, 1.15, -0.58);
+        scene.add(jambR);
+
+        // Brushed hairline stainless steel sliding doors
+        const doorGeo = new THREE.BoxGeometry(0.96, 2.24, 0.08);
+        leftDoor = new THREE.Mesh(doorGeo, stainlessMat);
+        leftDoor.position.set(-1.02, 1.12, -0.62);
+        scene.add(leftDoor);
+        rightDoor = new THREE.Mesh(doorGeo, stainlessMat);
+        rightDoor.position.set(1.02, 1.12, -0.62);
+        scene.add(rightDoor);
+
+        // Outside fluorescent hallway
+        const hallFloor = new THREE.Mesh(new THREE.PlaneGeometry(3.9, 30), floorMat);
+        hallFloor.rotation.x = -Math.PI / 2;
+        hallFloor.position.set(0, 0, -15.5);
+        scene.add(hallFloor);
+
+        const hallCeil = new THREE.Mesh(new THREE.PlaneGeometry(3.9, 30), ceilMat);
+        hallCeil.rotation.x = Math.PI / 2;
+        hallCeil.position.set(0, 2.9, -15.5);
+        scene.add(hallCeil);
+
+        const hallWallL = new THREE.Mesh(new THREE.PlaneGeometry(30, 2.9), wallMat);
+        hallWallL.rotation.y = Math.PI / 2;
+        hallWallL.position.set(-1.88, 1.45, -15.5);
+        scene.add(hallWallL);
+
+        const hallWallR = new THREE.Mesh(new THREE.PlaneGeometry(30, 2.9), wallMat);
+        hallWallR.rotation.y = -Math.PI / 2;
+        hallWallR.position.set(1.88, 1.45, -15.5);
+        scene.add(hallWallR);
+
+        // Ceiling fluorescent tubes
+        for (let i = 0; i < 6; i++) {
+          const tube = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.05, 1.9), tubeMat);
+          tube.position.set(0, 2.86, -3.0 - i * 4.4);
+          scene.add(tube);
+        }
+
+        // Green exit sign
+        const exitSign = new THREE.Mesh(
+          new THREE.BoxGeometry(0.72, 0.26, 0.06),
+          new THREE.MeshBasicMaterial({ map: exitTex })
+        );
+        exitSign.position.set(0, 2.52, -13.5);
+        scene.add(exitSign);
+
+        // Framed painting on right wall
+        const paintingFrame = new THREE.Mesh(new THREE.BoxGeometry(0.05, 1.15, 0.72), new THREE.MeshStandardMaterial({ color: '#222628', roughness: 0.6 }));
+        paintingFrame.position.set(1.84, 1.56, -5.6);
+        scene.add(paintingFrame);
+        const paintingArt = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 1.04), new THREE.MeshBasicMaterial({ map: paintingTex }));
+        paintingArt.rotation.y = -Math.PI / 2;
+        paintingArt.position.set(1.81, 1.56, -5.6);
+        scene.add(paintingArt);
+
+        // Fire extinguisher on right wall
+        const extBody = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.085, 0.085, 0.44, 12),
+          new THREE.MeshStandardMaterial({ color: '#b91c1c', roughness: 0.45 })
+        );
+        extBody.position.set(1.68, 0.22, -3.1);
+        scene.add(extBody);
+        const extNozzle = new THREE.Mesh(
+          new THREE.BoxGeometry(0.05, 0.14, 0.05),
+          new THREE.MeshStandardMaterial({ color: '#1f2937', roughness: 0.6 })
+        );
+        extNozzle.position.set(1.68, 0.5, -3.1);
+        scene.add(extNozzle);
+
+        // Vending machine cyan glow on far left
+        const vendBody = new THREE.Mesh(
+          new THREE.BoxGeometry(0.68, 1.98, 1.15),
+          new THREE.MeshStandardMaterial({ color: '#d4e2e6', roughness: 0.5 })
+        );
+        vendBody.position.set(-1.54, 0.99, -8.2);
+        scene.add(vendBody);
+        const vendScreen = new THREE.Mesh(
+          new THREE.PlaneGeometry(0.92, 0.88),
+          new THREE.MeshBasicMaterial({ color: '#6be3f5' })
+        );
+        vendScreen.rotation.y = Math.PI / 2;
+        vendScreen.position.set(-1.19, 1.32, -8.2);
+        scene.add(vendScreen);
+
+        webglReady = true;
+      } catch (e) {
+        console.warn('WebGL init failed:', e);
+      }
+
+      // =========================================================
+      // 4. CHARACTER BUILDER & 7 SMELLY PARTICLE EFFECTS
+      // =========================================================
+      const faceTex = createFaceTexture('#ddc4ac');
+      const SMELL_TYPES = {
+        garlic:   { label: 'ニンニク臭',   color: 0x8cc63f, haze: false },
+        sweat:    { label: '汗だく',       color: 0xbae6fd, haze: false },
+        trash:    { label: '生ゴミ',       color: 0x8a6d3b, haze: false },
+        perfume:  { label: '香水キツすぎ', color: 0xf472b6, haze: true },
+        smoke:    { label: 'ヤニ臭',       color: 0x9ca3af, haze: false },
+        fish:     { label: '魚屋帰り',     color: 0x7dd3fc, haze: false },
+        softener: { label: '柔軟剤爆弾',   color: 0xc084fc, haze: true },
+      };
+      const SMELL_KEYS = Object.keys(SMELL_TYPES);
+
+      function createSmellParticles(colorHex) {
+        const group = new THREE.Group();
+        const mat = new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.68 });
+        const geo = new THREE.SphereGeometry(0.068, 8, 8);
+        const particles = [];
+        for (let i = 0; i < 11; i++) {
+          const p = new THREE.Mesh(geo, mat);
+          const baseY = 0.62 + Math.random() * 0.62;
+          p.position.set((Math.random() - 0.5) * 0.76, baseY, (Math.random() - 0.5) * 0.45);
+          p.userData = { baseY, speed: 0.8 + Math.random() * 0.8, phase: Math.random() * Math.PI * 2 };
+          group.add(p);
+          particles.push(p);
+        }
+        group.userData.particles = particles;
+        return group;
+      }
+
+      function createCharacter(cfg) {
+        const root = new THREE.Group();
+        const isStaff = cfg.role === 'staff';
+        const isManager = cfg.role === 'manager';
+        const isSweat = cfg.role === 'smelly' && cfg.smellType === 'sweat';
+        const isSmoke = cfg.role === 'smelly' && cfg.smellType === 'smoke';
+
+        const suitColor = isStaff ? '#d9b726' : isSweat ? '#64748b' : isManager ? '#374151' : '#1e2228';
+        const suitMat = new THREE.MeshStandardMaterial({ color: suitColor, roughness: isSweat ? 0.35 : 0.85 });
+        const pantsMat = new THREE.MeshStandardMaterial({ color: '#1b1e23', roughness: 0.9 });
+        const skinMat = new THREE.MeshStandardMaterial({ color: '#ddc4ac', roughness: 0.7 });
+        const faceMat = new THREE.MeshStandardMaterial({ map: faceTex, roughness: 0.7 });
+        const hairMat = new THREE.MeshStandardMaterial({ color: isManager ? '#6b7280' : '#1b1918', roughness: 0.95 });
+
+        const legGeo = new THREE.BoxGeometry(0.14, 0.76, 0.16);
+        const leftLeg = new THREE.Group();
+        leftLeg.position.set(-0.11, 0.76, 0);
+        const lMesh = new THREE.Mesh(legGeo, pantsMat); lMesh.position.y = -0.38; leftLeg.add(lMesh);
+        const rightLeg = new THREE.Group();
+        rightLeg.position.set(0.11, 0.76, 0);
+        const rMesh = new THREE.Mesh(legGeo, pantsMat); rMesh.position.y = -0.38; rightLeg.add(rMesh);
+
+        const torso = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.6, 0.24), suitMat);
+        torso.position.y = 1.08;
+
+        if (isSmoke) {
+          const collar = new THREE.Mesh(
+            new THREE.BoxGeometry(0.24, 0.1, 0.26),
+            new THREE.MeshStandardMaterial({ color: '#d4b46a', roughness: 0.8 })
+          );
+          collar.position.set(0, 1.35, 0);
+          root.add(collar);
+        }
+
+        const headGroup = new THREE.Group();
+        headGroup.position.set(0, 1.52, 0);
+        headGroup.add(new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.26, 0.22), [skinMat, skinMat, hairMat, skinMat, faceMat, hairMat]));
+
+        const armGeo = new THREE.BoxGeometry(0.12, 0.52, 0.13);
+        const leftArm = new THREE.Group();
+        leftArm.position.set(-0.28, 1.32, 0);
+        const laMesh = new THREE.Mesh(armGeo, suitMat); laMesh.position.y = -0.24; leftArm.add(laMesh);
+        const rightArm = new THREE.Group();
+        rightArm.position.set(0.28, 1.32, 0);
+        const raMesh = new THREE.Mesh(armGeo, suitMat); raMesh.position.y = -0.24; rightArm.add(raMesh);
+
+        if (cfg.role === 'rider') {
+          const binder = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.34, 0.24), new THREE.MeshStandardMaterial({ color: '#2b4f82', roughness: 0.6 }));
+          binder.position.set(0.06, -0.32, 0.05);
+          rightArm.add(binder);
+        } else if (cfg.role === 'cargo') {
+          const box = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.72, 0.58), new THREE.MeshStandardMaterial({ color: '#b89460', roughness: 0.92 }));
+          box.position.set(0, 0.85, 0.42);
+          root.add(box);
+          leftArm.rotation.x = -0.9; rightArm.rotation.x = -0.9;
+        } else if (cfg.role === 'waver') {
+          const phone = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.12, 0.07), new THREE.MeshBasicMaterial({ color: '#111827' }));
+          phone.position.set(-0.02, -0.2, 0.16);
+          leftArm.add(phone);
+          leftArm.rotation.x = -1.6;
+        } else if (cfg.role === 'manager') {
+          rightArm.rotation.z = -2.4;
+        } else if (cfg.role === 'smelly' && cfg.smellType === 'trash') {
+          const bag = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 10), new THREE.MeshStandardMaterial({ color: '#171717', roughness: 0.35 }));
+          bag.position.set(0.08, -0.56, 0);
+          rightArm.add(bag);
+        }
+
+        let smellFx = null;
+        if (cfg.role === 'smelly' && cfg.smellType && SMELL_TYPES[cfg.smellType]) {
+          smellFx = createSmellParticles(SMELL_TYPES[cfg.smellType].color);
+          root.add(smellFx);
+        }
+
+        root.add(leftLeg, rightLeg, torso, headGroup, leftArm, rightArm);
+        return { ...cfg, root, leftLeg, rightLeg, leftArm, rightArm, headGroup, smellFx, phase: Math.random() * Math.PI * 2, timer: cfg.maxTime || 3.2 };
+      }
+
+      // Idle NPC on start screen + 3 background runners passing in the far corridor
+      if (webglReady && scene) {
+        idleNpc = createCharacter({ role: 'rider', x: 0, z: -6.2, speed: 0 });
+        scene.add(idleNpc.root);
+        for (let i = 0; i < 3; i++) {
+          const runner = createCharacter({ role: i === 0 ? 'staff' : 'rider', x: i % 2 === 0 ? -1.42 : 1.42, z: -12 - i * 4.5, speed: 2.8 + i * 0.7 });
+          runner.dir = i % 2 === 0 ? 1 : -1;
+          runner.root.scale.setScalar(0.86);
+          runner.root.position.set(runner.x, 0, runner.z);
+          scene.add(runner.root);
+          bgRunners.push(runner);
+        }
+      }
+
+      // =========================================================
+      // 5. DOM REFERENCES
+      // =========================================================
+      const hud = document.getElementById('hud');
+      const startScreen = document.getElementById('start-screen');
+      const gameoverScreen = document.getElementById('gameover-screen');
+      const tutorialBanner = document.getElementById('tutorial-banner');
+      const tutorialCompleteScreen = document.getElementById('tutorial-complete-screen');
+
+      const floorEl = document.getElementById('floor-value');
+      const scoreEl = document.getElementById('score-value');
+      const occupancyEl = document.getElementById('occupancy-value');
+      const airBar = document.getElementById('air-bar');
+      const airLabel = document.getElementById('air-label');
+      const streakCard = document.getElementById('streak-card');
+      const streakCardMobile = document.getElementById('streak-card-mobile');
+      const streakValEl = document.getElementById('streak-value');
+      const streakValMobileEl = document.getElementById('streak-value-mobile');
+      const streakSegments = document.getElementById('streak-segments');
+      const patienceBar = document.getElementById('patience-bar');
+      const patienceLabel = document.getElementById('patience-label');
+      const toastContainer = document.getElementById('toast-container');
+
+      const smogVig = document.getElementById('smog-vignette');
+      const hazeVig = document.getElementById('haze-vignette');
+      const impatienceVig = document.getElementById('impatience-vignette');
+
+      const tutStepBadge = document.getElementById('tut-step-badge');
+      const tutCharName = document.getElementById('tut-char-name');
+      const tutAnswerPill = document.getElementById('tut-answer-pill');
+      const tutDesc = document.getElementById('tut-desc');
+
+      const finalFloorEl = document.getElementById('final-floor');
+      const finalScoreEl = document.getElementById('final-score');
+      const finalMaxStreakEl = document.getElementById('final-max-streak');
+      const finalReasonEl = document.getElementById('final-reason');
+
+      const startBtn = document.getElementById('start-btn');
+      const tutorialBtn = document.getElementById('tutorial-btn');
+      const skipTutBtn = document.getElementById('skip-tut-btn');
+      const tutToMainBtn = document.getElementById('tut-to-main-btn');
+      const retryBtn = document.getElementById('retry-btn');
+      const backTitleBtn = document.getElementById('back-title-btn');
+      const openBtn = document.getElementById('open-btn');
+      const closeBtn = document.getElementById('close-btn');
+      const closeBtnSub = document.getElementById('close-btn-sub');
+      const muteBtn = document.getElementById('mute-btn');
+
+      // =========================================================
+      // 6. BALANCED GAME STATE & TUTORIAL STEPS
+      // =========================================================
+      const STATE = { START: 'start', TUTORIAL: 'tutorial', PLAYING: 'playing', GAMEOVER: 'gameover' };
+      const MAX_CAPACITY = 5;
+      const STREAK_TARGET = 10;
+      const CLOSE_COOLDOWN_SEC = 0.18;
+      const DOOR_OPEN_X = 1.02;
+      const DOOR_CLOSED_X = 0.48;
+
+      const TUTORIAL_STEPS = [
+        { role: 'rider',   smellType: null,     name: '一般社員（ファイル持ち）',      expectedOpen: true,  desc: '普通に乗る人です。【開】を押して乗せましょう。',     praise: '正解！一般社員は【開】で乗せます' },
+        { role: 'manager', smellType: null,     name: '急ぎの管理職（挙手ダッシュ）',  expectedOpen: true,  desc: '急いで乗りたい人です。【開】で迎え入れましょう。',   praise: '正解！管理職は【開】で迎え入れます' },
+        { role: 'waver',   smellType: null,     name: 'お先にどうぞ（電話・手振り）',  expectedOpen: false, desc: '先に行ってOKの合図です。【閉】を押しましょう。',     praise: '正解！「どうぞ」勢は【閉】でOK！' },
+        { role: 'cargo',   smellType: null,     name: '特大荷物（台車付き段ボール）',  expectedOpen: false, desc: '大きすぎて乗れません。【閉】で見送りましょう。',     praise: '正解！特大荷物は【閉】でOK！' },
+        { role: 'staff',   smellType: null,     name: '業務中スタッフ（黄色ベスト）',  expectedOpen: false, desc: '壁際を歩く業務中スタッフ。【閉】でOKです。',         praise: '正解！業務中スタッフは【閉】でOK！' },
+        { role: 'smelly',  smellType: 'garlic', name: '臭いやつ（ニンニク臭）',        expectedOpen: false, desc: '煙やモヤが出ている臭い人！【閉】でブロック！',       praise: 'ナイスブロック！臭い人は【閉】！' },
+      ];
+
+      let gameState = STATE.START;
+      let floor = 1;
+      let score = 0;
+      let streak = 0;
+      let maxStreak = 0;
+      let air = 100;
+      let occupancy = 0;
+      let activeNpc = null;
+      let doorTargetOpen = true;
+      let doorOpenAmt = 1.0;
+      let closeCooldown = 0;
+      let cameraShake = 0;
+      let smogTimer = 0;
+      let hazeTimer = 0;
+      let roundPause = 0;
+      let lastFootstep = 0;
+      let tutStepIndex = 0;
+      let tutWaiting = false;
+      let tutAdvanceTimer = 0;
+      let lastTime = performance.now();
+
+      function showToast(text, colorClass = 'text-white') {
+        if (!toastContainer) return;
+        const el = document.createElement('div');
+        el.className = `toast-anim px-4 py-1.5 rounded-full bg-neutral-950/88 backdrop-blur-md border border-white/20 text-xs sm:text-sm font-black whitespace-nowrap shadow-xl ${colorClass}`;
+        el.textContent = text;
+        toastContainer.innerHTML = '';
+        toastContainer.appendChild(el);
+      }
+
+      function updateAirUI() {
+        const clamped = Math.max(0, Math.min(100, Math.round(air)));
+        if (airBar) {
+          airBar.style.width = `${clamped}%`;
+          airBar.className = clamped <= 30
+            ? 'h-full bg-rose-500 transition-all duration-100'
+            : clamped <= 60
+              ? 'h-full bg-amber-400 transition-all duration-100'
+              : 'h-full bg-emerald-400 transition-all duration-100';
+        }
+        if (airLabel) airLabel.textContent = `${clamped}%`;
+      }
+
+      function updateOccupancyUI() {
+        if (!occupancyEl) return;
+        occupancyEl.textContent = `${occupancy} / ${MAX_CAPACITY}`;
+        occupancyEl.className = occupancy >= MAX_CAPACITY
+          ? 'text-sm sm:text-base font-black tabular-nums text-rose-400'
+          : 'text-sm sm:text-base font-black tabular-nums text-emerald-300';
+      }
+
+      function updateStreakUI() {
+        if (streakValEl) streakValEl.textContent = `${streak} / ${STREAK_TARGET}`;
+        if (streakValMobileEl) streakValMobileEl.textContent = String(streak);
+        if (streakSegments) {
+          Array.from(streakSegments.children).forEach((seg, idx) => {
+            if (idx < streak) {
+              seg.className = streak === 9
+                ? 'h-2 rounded-sm bg-rose-400 transition-colors'
+                : 'h-2 rounded-sm bg-amber-400 transition-colors';
+            } else {
+              seg.className = 'h-2 rounded-sm bg-white/15 transition-colors';
+            }
+          });
+        }
+        const isBoss = streak === 9 && gameState === STATE.PLAYING;
+        if (streakCard) streakCard.classList.toggle('boss-pulse', isBoss);
+        if (streakCardMobile) streakCardMobile.classList.toggle('boss-pulse', isBoss);
+      }
+
+      function clearActiveNpc() {
+        if (activeNpc && scene) {
+          scene.remove(activeNpc.root);
+          activeNpc = null;
+        }
+      }
+
+      function getDecisionTime() {
+        // Balanced pacing: 3.2s on Floor 1 scaling smoothly down to 1.8s on high floors
+        return Math.max(1.8, 3.2 - (floor - 1) * 0.2);
+      }
+
+      function spawnNextNpc() {
+        clearActiveNpc();
+        if (!webglReady || !scene) return;
+        // Auto-reopen doors whenever the next NPC spawns
+        if (!doorTargetOpen) {
+          doorTargetOpen = true;
+          AudioEngine.playDoorSlide(true);
+        }
+        const isBoss = streak === 9;
+        const r = Math.random();
+        let role = 'rider';
+        let smellType = null;
+
+        if (isBoss) {
+          if (r < 0.45) { role = 'smelly'; smellType = SMELL_KEYS[Math.floor(Math.random() * SMELL_KEYS.length)]; }
+          else if (r < 0.72) role = 'manager';
+          else role = Math.random() < 0.5 ? 'cargo' : 'staff';
+        } else {
+          if (r < 0.28) role = 'rider';
+          else if (r < 0.42) role = 'manager';
+          else if (r < 0.52) role = 'waver';
+          else if (r < 0.61) role = 'cargo';
+          else if (r < 0.69) role = 'staff';
+          else { role = 'smelly'; smellType = SMELL_KEYS[Math.floor(Math.random() * SMELL_KEYS.length)]; }
+        }
+
+        const maxTime = getDecisionTime();
+        const speedMult = 1 + (floor - 1) * 0.08;
+        activeNpc = createCharacter({
+          role,
+          smellType,
+          x: role === 'staff' ? -1.36 : 0,
+          z: -9.4,
+          speed: (role === 'manager' ? 6.8 : role === 'cargo' ? 4.4 : 5.4) * speedMult,
+          maxTime,
+          timer: maxTime,
+        });
+        activeNpc.root.position.set(activeNpc.x, 0, activeNpc.z);
+        scene.add(activeNpc.root);
+
+        if (isBoss) showToast('9/10 ラスト1人！集中！', 'text-rose-300');
+      }
+
+      function spawnTutorialStep() {
+        clearActiveNpc();
+        if (!webglReady || !scene) return;
+        const step = TUTORIAL_STEPS[tutStepIndex];
+        if (!step) return;
+        tutWaiting = false;
+        doorTargetOpen = true;
+        doorOpenAmt = 1.0;
+
+        if (tutStepBadge) tutStepBadge.textContent = `練習 ${tutStepIndex + 1} / ${TUTORIAL_STEPS.length}`;
+        if (tutCharName) tutCharName.textContent = step.name;
+        if (tutDesc) tutDesc.textContent = step.desc;
+        if (tutAnswerPill) {
+          tutAnswerPill.textContent = step.expectedOpen ? '正解: 開' : '正解: 閉';
+          tutAnswerPill.className = step.expectedOpen
+            ? 'shrink-0 px-2.5 py-1 rounded-lg bg-amber-400 text-neutral-950 font-black text-xs'
+            : 'shrink-0 px-2.5 py-1 rounded-lg bg-rose-400 text-neutral-950 font-black text-xs';
+        }
+        if (patienceLabel) patienceLabel.textContent = '∞';
+        if (patienceBar) { patienceBar.style.width = '100%'; patienceBar.className = 'h-full bg-emerald-400'; }
+
+        activeNpc = createCharacter({
+          role: step.role, smellType: step.smellType,
+          x: step.role === 'staff' ? -1.36 : 0, z: -5.8,
+          speed: 0, maxTime: 999, timer: 999,
+        });
+        activeNpc.root.position.set(activeNpc.x, 0, activeNpc.z);
+        scene.add(activeNpc.root);
+      }
+
+      function triggerGameOver(reason) {
+        gameState = STATE.GAMEOVER;
+        clearActiveNpc();
+        if (hud) hud.classList.add('hidden');
+        if (gameoverScreen) gameoverScreen.style.display = 'flex';
+        if (finalFloorEl) finalFloorEl.textContent = `${floor}F`;
+        if (finalScoreEl) finalScoreEl.textContent = String(score);
+        if (finalMaxStreakEl) finalMaxStreakEl.textContent = String(maxStreak);
+        if (finalReasonEl) finalReasonEl.textContent = reason;
+        AudioEngine.playBuzzer();
+      }
+
+      function resolveAction(open) {
+        if (!activeNpc) return;
+        const npc = activeNpc;
+        const isPassenger = npc.role === 'rider' || npc.role === 'manager';
+        const expectedOpen = isPassenger && occupancy < MAX_CAPACITY;
+
+        doorTargetOpen = open;
+        AudioEngine.playDoorSlide(open);
+        if (!open) closeCooldown = CLOSE_COOLDOWN_SEC;
+
+        if (open === expectedOpen) {
+          score++;
+          streak++;
+          if (streak > maxStreak) maxStreak = streak;
+          if (scoreEl) scoreEl.textContent = String(score);
+
+          if (open && isPassenger) {
+            occupancy = Math.min(MAX_CAPACITY, occupancy + 1);
+            updateOccupancyUI();
+            showToast(occupancy === MAX_CAPACITY ? 'ナイス！（満員5/5）' : 'ナイス判断！', 'text-emerald-300');
+            AudioEngine.playDing();
+          } else if (npc.role === 'smelly') {
+            showToast(`ブロック！(${SMELL_TYPES[npc.smellType]?.label || '臭い'})`, 'text-lime-300');
+            AudioEngine.playNiceBlock();
+          } else if (occupancy >= MAX_CAPACITY && isPassenger) {
+            showToast('満員ナイス閉め！', 'text-sky-300');
+            AudioEngine.playNiceBlock();
+          } else {
+            showToast('ナイス見送り！', 'text-emerald-200');
+            AudioEngine.playNiceBlock();
+          }
+
+          if (streak >= STREAK_TARGET) {
+            floor++;
+            streak = 0;
+            occupancy = 0;
+            air = Math.min(100, air + 25);
+            doorTargetOpen = false;
+            if (floorEl) floorEl.textContent = String(floor);
+            updateOccupancyUI();
+            updateAirUI();
+            AudioEngine.playChime();
+            showToast(`${floor - 1}F クリア → ${floor}Fへ！`, 'text-amber-300');
+          }
+          updateStreakUI();
+        } else {
+          streak = 0;
+          updateStreakUI();
+          cameraShake = 0.65;
+          if (npc.role === 'smelly' && open) {
+            air -= 24;
+            const sInfo = SMELL_TYPES[npc.smellType];
+            if (sInfo?.haze) hazeTimer = 1.5; else smogTimer = 1.5;
+            AudioEngine.playCoughFrenzy();
+            showToast(`臭い！(${sInfo?.label || '悪臭'})`, 'text-lime-400');
+          } else if (occupancy >= MAX_CAPACITY && open && isPassenger) {
+            air -= 20;
+            AudioEngine.playBuzzer();
+            showToast('満員ブザー！ブーー！', 'text-rose-400');
+          } else if (!open && isPassenger) {
+            air -= 18;
+            AudioEngine.playBuzzer();
+            showToast('普通の人を閉め出した！', 'text-rose-300');
+          } else {
+            air -= 15;
+            AudioEngine.playBuzzer();
+            showToast('判断ミス！', 'text-amber-300');
+          }
+          updateAirUI();
+          if (air <= 0) {
+            triggerGameOver(npc.role === 'smelly' ? '臭い人を乗せすぎて空気が限界に…' : '気まずい判断ミスが重なりました。');
+            return;
+          }
+        }
+
+        clearActiveNpc();
+        roundPause = 0.15 + Math.random() * 0.13; // 0.15s - 0.28s smooth visual breath
+      }
+
+      function handleDecision(open) {
+        AudioEngine.init();
+        AudioEngine.resume();
+        AudioEngine.playButtonClick();
+
+        if (gameState === STATE.TUTORIAL) {
+          if (tutWaiting) return;
+          const step = TUTORIAL_STEPS[tutStepIndex];
+          if (!step) return;
+          if (open === step.expectedOpen) {
+            doorTargetOpen = open;
+            AudioEngine.playDoorSlide(open);
+            AudioEngine.playNiceBlock();
+            showToast(step.praise, 'text-emerald-300');
+            tutWaiting = true;
+            tutAdvanceTimer = 0.9;
+          } else {
+            AudioEngine.playBuzzer();
+            cameraShake = 0.35;
+            showToast(`ここは${step.expectedOpen ? '【開】' : '【閉】'}が正解！もう一度押そう`, 'text-amber-300');
+          }
+          return;
+        }
+
+        if (gameState !== STATE.PLAYING) return;
+        if (!open && closeCooldown > 0) {
+          if (closeBtn) {
+            closeBtn.classList.remove('locked-flash');
+            void closeBtn.offsetWidth;
+            closeBtn.classList.add('locked-flash');
+          }
+          showToast('閉ボタン連打ロック中…', 'text-slate-300');
+          return;
+        }
+        resolveAction(open);
+      }
+
+      function startTutorial() {
+        AudioEngine.init(); AudioEngine.resume();
+        tutStepIndex = 0; tutWaiting = false;
+        air = 100; streak = 0; occupancy = 0;
+        lastTime = performance.now();
+        if (floorEl) floorEl.textContent = '練';
+        if (scoreEl) scoreEl.textContent = '0';
+        updateAirUI(); updateOccupancyUI(); updateStreakUI();
+        startScreen.style.display = 'none';
+        gameoverScreen.style.display = 'none';
+        tutorialCompleteScreen.style.display = 'none';
+        hud.classList.remove('hidden');
+        tutorialBanner.classList.remove('hidden');
+        gameState = STATE.TUTORIAL;
+        spawnTutorialStep();
+      }
+
+      function startGame() {
+        AudioEngine.init(); AudioEngine.resume();
+        floor = 1; score = 0; streak = 0; maxStreak = 0;
+        air = 100; occupancy = 0;
+        doorTargetOpen = true; doorOpenAmt = 1.0;
+        closeCooldown = 0; roundPause = 0; smogTimer = 0; hazeTimer = 0;
+        lastTime = performance.now();
+        if (floorEl) floorEl.textContent = '1';
+        if (scoreEl) scoreEl.textContent = '0';
+        updateAirUI(); updateOccupancyUI(); updateStreakUI();
+        startScreen.style.display = 'none';
+        gameoverScreen.style.display = 'none';
+        tutorialCompleteScreen.style.display = 'none';
+        tutorialBanner.classList.add('hidden');
+        hud.classList.remove('hidden');
+        gameState = STATE.PLAYING;
+        spawnNextNpc();
+        showToast('1F — スタート！', 'text-amber-300');
+      }
+
+      function backToTitle() {
+        gameState = STATE.START;
+        clearActiveNpc();
+        hud.classList.add('hidden');
+        tutorialBanner.classList.add('hidden');
+        gameoverScreen.style.display = 'none';
+        tutorialCompleteScreen.style.display = 'none';
+        startScreen.style.display = 'flex';
+      }
+
+      // =========================================================
+      // 7. ANIMATION LOOP
+      // =========================================================
+      function animate(now) {
+        requestAnimationFrame(animate);
+        const dt = Math.min((now - lastTime) / 1000, 0.05);
+        lastTime = now;
+
+        if (closeCooldown > 0) {
+          closeCooldown = Math.max(0, closeCooldown - dt);
+          if (closeBtnSub) closeBtnSub.textContent = closeCooldown > 0 ? `LOCK ${closeCooldown.toFixed(1)}s` : 'CLOSE (→ / Space)';
+        }
+
+        if (smogTimer > 0) {
+          smogTimer = Math.max(0, smogTimer - dt);
+          if (smogVig) smogVig.style.opacity = smogTimer > 0 ? '0.92' : '0';
+        }
+        if (hazeTimer > 0) {
+          hazeTimer = Math.max(0, hazeTimer - dt);
+          if (hazeVig) hazeVig.style.opacity = hazeTimer > 0 ? '0.92' : '0';
+        }
+
+        // Red impatience vignette when air is low OR 9/10 boss pressure
+        const isBoss = streak === 9 && gameState === STATE.PLAYING;
+        if (impatienceVig) {
+          if (isBoss) {
+            impatienceVig.style.opacity = String(0.32 + Math.sin(now * 0.012) * 0.16);
+          } else if (air <= 35) {
+            impatienceVig.style.opacity = String((35 - air) / 42);
+          } else {
+            impatienceVig.style.opacity = '0';
+          }
+        }
+
+        // Overhead fluorescent flicker on higher floors / 9/10 boss pressure
+        if (ambientLight && tubeMat) {
+          const flickerProb = isBoss ? 0.07 : floor >= 3 ? 0.02 : 0;
+          if (flickerProb > 0 && Math.random() < flickerProb) {
+            ambientLight.intensity = 0.58 + Math.random() * 0.14;
+            tubeMat.color.set('#b7cbc9');
+          } else {
+            ambientLight.intensity += (0.85 - ambientLight.intensity) * Math.min(1, dt * 16);
+            tubeMat.color.set('#f4fffd');
+          }
+        }
+
+        // Responsive sliding doors
+        const targetAmt = doorTargetOpen ? 1.0 : 0.0;
+        const doorSpeed = doorTargetOpen ? 22.0 : 18.0;
+        doorOpenAmt += (targetAmt - doorOpenAmt) * Math.min(1, dt * doorSpeed);
+        if (!doorTargetOpen && doorOpenAmt < 0.03) doorOpenAmt = 0.0;
+        if (leftDoor && rightDoor) {
+          const x = DOOR_CLOSED_X + (DOOR_OPEN_X - DOOR_CLOSED_X) * doorOpenAmt;
+          leftDoor.position.x = -x;
+          rightDoor.position.x = x;
+        }
+
+        // Subtle camera breathing + shake
+        if (camera) {
+          if (cameraShake > 0) {
+            cameraShake = Math.max(0, cameraShake - dt * 2.8);
+            camera.position.x = (Math.random() - 0.5) * cameraShake * 0.085;
+          } else {
+            camera.position.x = Math.sin(now * 0.0012) * 0.016;
+            camera.position.y = 1.54 + Math.sin(now * 0.0019) * 0.008;
+          }
+        }
+
+        // 3 background runners in far corridor
+        for (const r of bgRunners) {
+          r.z += r.speed * r.dir * dt;
+          if (r.z > -3.5) r.dir = -1;
+          if (r.z < -22) r.dir = 1;
+          r.root.position.z = r.z;
+          r.root.rotation.y = r.dir > 0 ? 0 : Math.PI;
+          r.phase += dt * 8.5;
+          r.leftLeg.rotation.x = Math.sin(r.phase) * 0.42;
+          r.rightLeg.rotation.x = -Math.sin(r.phase) * 0.42;
+        }
+
+        if (idleNpc) {
+          idleNpc.root.visible = gameState === STATE.START;
+          if (gameState === STATE.START) {
+            idleNpc.root.position.z = -6.2 + Math.sin(now * 0.001) * 0.45;
+            idleNpc.headGroup.rotation.y = Math.sin(now * 0.0014) * 0.14;
+          }
+        }
+
+        if (activeNpc) {
+          if (activeNpc.role === 'waver') {
+            activeNpc.rightArm.rotation.z = -1.15 + Math.sin(now * 0.014) * 0.44;
+            activeNpc.rightArm.rotation.x = -0.3;
+          } else {
+            activeNpc.phase += dt * 9.0;
+            activeNpc.leftLeg.rotation.x = Math.sin(activeNpc.phase) * 0.4;
+            activeNpc.rightLeg.rotation.x = -Math.sin(activeNpc.phase) * 0.4;
+          }
+          if (activeNpc.smellFx) {
+            for (const p of activeNpc.smellFx.userData.particles) {
+              p.position.y += p.userData.speed * dt;
+              p.position.x += Math.sin(now * 0.005 + p.userData.phase) * 0.003;
+              if (p.position.y > 2.08) p.position.y = p.userData.baseY;
+            }
+          }
+        }
+
+        if (gameState === STATE.TUTORIAL) {
+          if (tutWaiting) {
+            tutAdvanceTimer -= dt;
+            if (activeNpc && TUTORIAL_STEPS[tutStepIndex]?.expectedOpen) {
+              activeNpc.z += dt * 6.0;
+              activeNpc.root.position.z = activeNpc.z;
+            }
+            if (tutAdvanceTimer <= 0) {
+              tutStepIndex++;
+              if (tutStepIndex >= TUTORIAL_STEPS.length) {
+                tutWaiting = false; clearActiveNpc();
+                tutorialBanner.classList.add('hidden');
+                tutorialCompleteScreen.style.display = 'flex';
+                AudioEngine.playChime();
+              } else {
+                spawnTutorialStep();
+              }
+            }
+          }
+        } else if (gameState === STATE.PLAYING) {
+          if (roundPause > 0) {
+            roundPause -= dt;
+            if (roundPause <= 0) spawnNextNpc();
+          } else if (activeNpc) {
+            activeNpc.z = Math.min(-2.1, activeNpc.z + activeNpc.speed * dt);
+            activeNpc.root.position.z = activeNpc.z;
+            if (now - lastFootstep > 260 && activeNpc.z < -2.2) {
+              lastFootstep = now;
+              AudioEngine.playFootstep();
+            }
+            activeNpc.timer -= dt;
+            const pct = Math.max(0, Math.min(100, (activeNpc.timer / activeNpc.maxTime) * 100));
+            if (patienceBar) {
+              patienceBar.style.width = `${pct}%`;
+              patienceBar.className = pct < 32 ? 'h-full bg-rose-500 transition-all duration-75' : 'h-full bg-emerald-400 transition-all duration-75';
+            }
+            if (patienceLabel) patienceLabel.textContent = `${Math.max(0, activeNpc.timer).toFixed(1)}s`;
+            if (activeNpc.timer <= 0) {
+              streak = 0; air -= 16;
+              updateStreakUI(); updateAirUI();
+              AudioEngine.playBuzzer();
+              showToast('時間切れ！', 'text-rose-400');
+              clearActiveNpc();
+              if (air <= 0) triggerGameOver('判断が間に合わず社内の空気が限界に…');
+              else roundPause = 0.2;
+            }
+          }
+        }
+
+        if (renderer && scene && camera) renderer.render(scene, camera);
+      }
+
+      // =========================================================
+      // 8. RELIABLE EVENT LISTENERS
+      // =========================================================
+      function bindBtn(el, fn) {
+        if (!el) return;
+        el.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          fn();
+        });
+      }
+
+      bindBtn(startBtn, startGame);
+      bindBtn(tutorialBtn, startTutorial);
+      bindBtn(skipTutBtn, startGame);
+      bindBtn(tutToMainBtn, startGame);
+      bindBtn(retryBtn, startGame);
+      bindBtn(backTitleBtn, backToTitle);
+      bindBtn(openBtn, () => handleDecision(true));
+      bindBtn(closeBtn, () => handleDecision(false));
+      bindBtn(muteBtn, () => {
+        AudioEngine.init(); AudioEngine.resume();
+        const next = !AudioEngine.isMuted();
+        AudioEngine.setMuted(next);
+        if (muteBtn) muteBtn.textContent = next ? '音: OFF' : '音: ON';
+      });
+
+      window.addEventListener('keydown', (e) => {
+        if (gameState !== STATE.PLAYING && gameState !== STATE.TUTORIAL) {
+          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); startGame(); }
+          return;
+        }
+        if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') handleDecision(true);
+        if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D' || e.key === ' ') {
+          e.preventDefault();
+          handleDecision(false);
+        }
+      });
+
+      window.addEventListener('resize', () => {
+        if (!camera || !renderer) return;
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      });
+
+      lastTime = performance.now();
+      requestAnimationFrame(animate);
+    });
+  </script>
+</body>
+</html>
